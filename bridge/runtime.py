@@ -2,6 +2,7 @@
 import json
 import os
 import signal
+import sys
 import subprocess
 import threading
 import time
@@ -89,6 +90,13 @@ def make_prompt(task, endpoint):
 def command_for(endpoint, run_dir):
     command = list(endpoint["command"])
     adapter = endpoint["adapter"]
+    if endpoint.get("_provider_session"):
+        return [sys.executable, str(Path(__file__).with_name("provider_turn.py"))]
+    if endpoint.get("mode") == "session_only":
+        raise ValueError("provider_requires_bound_session")
+    if adapter == "zcode":
+        return command + ["--mode", "plan", "--json", "--attach", str(run_dir / "prompt.txt"),
+                          "--prompt", "Read the attached Agents Chat message and respond to its task."]
     if adapter == "codex":
         command += ["exec", "--json", "--skip-git-repo-check", "--color", "never",
                     "-s", endpoint.get("sandbox", "read-only"), "-c", 'approval_policy="never"',
@@ -167,6 +175,16 @@ def parse_result(adapter, stdout, final_file):
                 summary = item.get("text", "")
         if final_file.exists():
             summary = final_file.read_text(encoding="utf-8", errors="replace")
+    elif adapter == "zcode":
+        try:
+            result = json.loads(stdout)
+            session_id = result.get("sessionId")
+            summary = result.get("response")
+            ok = bool(session_id and isinstance(summary, str) and summary.strip() and not result.get("error"))
+        except (ValueError, AttributeError):
+            ok = False
+        if not ok:
+            summary, error = "", "invalid_zcode_result"
     elif adapter == "dsh":
         # The headless profile prints exactly the final message to stdout.
         summary = stdout.strip()
@@ -229,6 +247,16 @@ def run_task(task, endpoint, state_dir, cancelled, stop):
         env = os.environ.copy()
         # Explicit environment entries belong to the user's trusted endpoint configuration.
         env.update(endpoint.get("env", {}))
+        if endpoint.get("_provider_session"):
+            env["AGENTS_CHAT_PROVIDER_TURN"] = json.dumps({
+                "adapter": endpoint["adapter"], "command": endpoint["command"],
+                "session": endpoint["_provider_session"], "run_dir": str(run_dir)})
+        if endpoint["adapter"] == "zcode" and len(endpoint["command"]) == 2:
+            bundle = Path(endpoint["command"][1])
+            if bundle.name == "zcode.cjs":
+                catalog = bundle.parent.parent / "config" / "provider" / "zcode-builtin.json"
+                if catalog.is_file():
+                    env.setdefault("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", str(catalog))
         env["PYTHONIOENCODING"] = "utf-8"
         env["AGENT_BRIDGE_TASK_ID"] = task["id"]
         env["AGENT_BRIDGE_STATE"] = str(Path(state_dir).resolve())
@@ -303,13 +331,23 @@ def run_task(task, endpoint, state_dir, cancelled, stop):
         state, err = "failed", "output_limit"
         result = {"summary": "Runtime exceeded the configured output limit."}
     else:
-        result, parsed_ok = parse_result(endpoint["adapter"], stdout, final_file)
+        result, parsed_ok = parse_result("provider" if endpoint.get("_provider_session") else endpoint["adapter"], stdout, final_file)
         if state == "succeeded" and not parsed_ok:
             state, err = "failed", result["error"] or "missing_success_event"
     result.update({"error": err or result.get("error"), "result_path": str(run_dir / "result.json"),
                    "logs_dir": str(run_dir), "mode": "independent_cli_task",
                    "duration_seconds": round(time.monotonic() - start, 3),
                    "prompt_chars": len(prompt), "runtime": endpoint["adapter"]})
+    if endpoint.get("_provider_session"):
+        result["mode"] = "provider_session"
+        result["target_session"] = endpoint["_provider_session"]
+        if state != "succeeded" and (run_dir / "provider-submitted").exists():
+            result.update(error="provider_delivery_uncertain", detail=err or result.get("error"),
+                          delivery_uncertain=True, retryable=False, needs_attention=True)
+        elif state == "succeeded":
+            result.update(run_delivered=True, notification=task["payload"].get("kind") == "agent_chat_wakeup")
+        elif state == "failed" and task["payload"].get("kind") == "agent_chat_wakeup":
+            result.update(retryable=True, unnotified=True, needs_attention=True)
     usage = result.get("usage", {})
     result["usage_status"] = "reported" if isinstance(usage, dict) and any(
         isinstance(usage.get(k), (int, float)) and usage[k] > 0 for k in ("input_tokens", "output_tokens", "cache_read_input_tokens")

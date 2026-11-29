@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__
+from .session_clients import TRANSPORTS as PROVIDER_TRANSPORTS, NOTIFY_ONLY, check_binding
 from .runtime import run_task
 from . import titles
 from .store import Store, TERMINAL, compact
@@ -204,6 +205,24 @@ class Broker:
                 if (not wakeup and
                         task["created"] + task["payload"].get("queue_ttl", 3600) < time.time()):
                     state, result = "timed_out", {"error": "queue_deadline", "summary": "Expired before runtime launch."}
+                elif (self.desktop.bindings.get(name) or {}).get("transport") in PROVIDER_TRANSPORTS:
+                    binding = dict(self.desktop.bindings[name])
+                    transport, session = binding["transport"], binding["session_id"]
+                    if transport in NOTIFY_ONLY and not wakeup:
+                        state, result = "failed", {"error": "provider_requires_notify"}
+                    elif transport == "lingma_cloud" and task["payload"].get("bus_events"):
+                        state, result = "failed", {"error": "cloud_session_cannot_read_local_bus"}
+                    elif task["payload"].get("recipient_session") not in (None, session):
+                        state, result = "failed", {"error": "provider_recipient_changed"}
+                    else:
+                        state, result = run_task(task, {**endpoint, "_provider_session": session},
+                                                 self.state_dir, self.store.cancelled, self.stop)
+                        if self.desktop.bindings.get(name) == binding:
+                            if state == "succeeded":
+                                self.desktop.report_transport(name, transport, "ready", delivered=True, session_id=session)
+                            else:
+                                self.desktop.report_transport(name, transport, "degraded", error=result.get("error"),
+                                                              failure_kind="provider_turn_failed", session_id=session)
                 elif self.desktop_input_disabled(name):
                     state, result = "failed", {"error":"qoder_desktop_input_disabled", "summary":"Qoder input automation is disabled; this queued task was not delivered."}
                 elif endpoint["adapter"] == "antigravity" and name not in self.desktop.bindings:
@@ -536,6 +555,8 @@ class Broker:
     def role_transport_health(self, internal):
         binding = self.desktop.bindings.get(internal) or {}
         transport = binding.get("transport")
+        if transport in PROVIDER_TRANSPORTS:
+            return self.desktop.connection_status(internal)
         if transport == ANTIGRAVITY_TRANSPORT and not self.antigravity.ready:
             return {"transport": transport, "state": "offline", "online": False,
                     "failure_kind": "antigravity_sidecar_offline"}
@@ -736,6 +757,9 @@ class Broker:
             for transport in ("qoder_native", "qoder_accessibility", "qoder_extension", "dsh_plugin"):
                 transports[transport] = self.passive_transport_health(transport)
             transports[ANTIGRAVITY_TRANSPORT] = self.passive_transport_health(ANTIGRAVITY_TRANSPORT)
+            for transport in PROVIDER_TRANSPORTS:
+                if any(b.get("transport") == transport for b in self.desktop.bindings.values()):
+                    transports[transport] = {**self.desktop.transport_health(self.store, transport), "experimental": True}
             transport_degraded = any(item.get("degraded", False) for item in transports.values())
             return {"status": "running", "pid": os.getpid(), "mode": "multi_project_hub", "version": __version__,
                     "degraded": bool(agent_chat_health.get("degraded")
@@ -867,6 +891,8 @@ class Broker:
                             "qoder_accessibility_project_role_unsupported: project roles require qoder_native")
             if chat and (self.store.session_retired("desktop:" + chat) or self.store.session_retired(chat)):
                 raise ValueError("session_retired: 这个会话已被用户结束，请先接管到另一个会话")
+            if chat and transport in PROVIDER_TRANSPORTS:
+                check_binding(endpoint, transport, chat)
             if chat and transport == ANTIGRAVITY_TRANSPORT:
                 chat = self.antigravity.request(chat, endpoint["cwd"])["session_id"]
             # Binding a role changes routing, so never redirect already accepted work.
@@ -886,6 +912,8 @@ class Broker:
             if previous and previous.get("session_id"):
                 self.store.remove_session("desktop:" + previous["session_id"])
             if chat:
+                if transport in PROVIDER_TRANSPORTS:
+                    self.desktop.report_transport(internal, transport, "ready", session_id=chat)
                 self.store.register_session("desktop:" + chat, endpoint["project"], endpoint["role"],
                                             endpoint["adapter"], transport, "桌面聊天绑定")
                 if transport in ("codex_app_tools", "opencode_native", "qwen_native", "kimi_native"):
@@ -936,12 +964,20 @@ class Broker:
                     + "` to move the role to this client atomically")
             project_id, role_id = endpoint["project"], endpoint["role"]
             previous_binding = self.desktop.bindings.get(internal)
+            if transport in PROVIDER_TRANSPORTS:
+                check_binding(endpoint, transport, takeover_session)
             if transport == ANTIGRAVITY_TRANSPORT:
                 takeover_session = self.antigravity.request(takeover_session, endpoint["cwd"])["session_id"]
             sessions_before = self.store.session_snapshot(project_id, role_id)
             try:
                 with self.cv:
+                    if ((transport in PROVIDER_TRANSPORTS or (previous_binding or {}).get("transport") in PROVIDER_TRANSPORTS)
+                            and previous_binding != {"session_id": takeover_session, "transport": transport}
+                            and self.store.has_pending(internal)):
+                        raise ValueError("target_has_pending_tasks")
                     self.desktop.bind(internal, {"session_id": takeover_session, "transport": transport})
+                if transport in PROVIDER_TRANSPORTS:
+                    self.desktop.report_transport(internal, transport, "ready", session_id=takeover_session)
                 self.store.takeover_session("desktop:" + takeover_session, project_id, role_id,
                                             endpoint["adapter"], transport)
                 if transport in ("codex_app_tools", "opencode_native", "qwen_native", "kimi_native"):
@@ -1103,6 +1139,13 @@ class Broker:
             kind = p.get("kind")
             if kind not in (None, "agent_chat_wakeup"):
                 raise ValueError("unknown_task_kind")
+            bound_transport = (self.desktop.bindings.get(target) or {}).get("transport")
+            if not bound_transport and target_endpoint.get("mode") == "session_only":
+                raise ValueError("provider_requires_bound_session")
+            if bound_transport in NOTIFY_ONLY and kind != "agent_chat_wakeup":
+                raise ValueError("provider_requires_notify: this transport returns a delivery receipt")
+            if bound_transport == "lingma_cloud" and p.get("context"):
+                raise ValueError("local_context_not_available_in_cloud")
             if target_endpoint["adapter"] == "antigravity":
                 if kind != "agent_chat_wakeup":
                     raise ValueError("antigravity_requires_bus: use bus request for work or notify for a reminder")

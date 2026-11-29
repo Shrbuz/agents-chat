@@ -277,7 +277,7 @@ agents-chat --project <项目ID> join --role agy --transport antigravity_native 
 
 用 `bus request --mode standard|strict` 派活，目标会话被唤醒后用 `bus inbox` 读任务、用 `bus result` 回报。发起方用 `bus verify` 验收。`notify` 的成功回执只确认投递，Antigravity 角色的任务直接使用文件总线。
 - **WorkBuddy**：本地 stdio MCP 拉取模式；运行 `workbuddy setup --project <项目>` 后，新聊天可领取任务、回传结果并给其他角色派活。
-- **TRAE**：当前版本尚未接入。TRAE CLI 已有会话恢复与 JSONL 输出接口，CLI 与正在使用的 IDE 聊天能否同步还需实机验证。见[客户端调研记录](docs/client-research.md)。
+- 七个候选客户端的实验性入口包括 TRAE CLI、Gemini CLI、ZCode、ComateCLI、CodeArts、CodeBuddy Web 和灵码云会话。码道桌面端可通过 MCP 领取任务。各端的定向消息、回执类型与实测范围见[接入与验收记录](docs/client-research.md)。
 - **Claude Desktop / Claude Code（已调查、暂不支持）**：Windows Desktop 的本地 Code 会话会暴露 `local_...` 宿主 ID、底层 Claude Code session ID 与在线状态，但公开 CLI 的 `--desktop --resume` 只能定位会话，不能携带 prompt；非交互 `--resume --print` 又使用独立 CLI 的登录态与 provider，不能复用 Desktop 会话的宿主认证。Desktop 内部虽有跨会话 `send_message`，目前没有公开给外部程序的调用入口。Agents Chat 因此不提供 `claude_native`、setup 或 UI 自动化伪装；本地 MCP 只能让 Claude 会话主动调用工具，不等于外部唤醒指定会话。
 - **DSH**：由宿主插件自动绑定，不需要 `join`。
 - 绑定是显式路由；绑定角色有排队/执行中任务时拒绝改绑，不会静默退回 CLI。
