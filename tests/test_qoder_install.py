@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from bridge.cli import _resolve_target_session
-from build_portable import write_support_files
+from scripts.build_portable import write_support_files
 from install import write_qoder_native_options
 
 

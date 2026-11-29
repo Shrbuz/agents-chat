@@ -3,7 +3,7 @@
 第一次试用可以从一个空目录克隆仓库，在仓库根目录用 Python 3.11 或更高版本运行：
 
 ```sh
-python demo.py
+python -m scripts.demo
 ```
 
 示例用两个本地测试角色派活、回传结果、确认收件。看到 `"passed": true` 表示这一轮成功。完整过程在本机生成的 `demo-report.json`。验证真实桌面唤醒时还需要安装并登录对应客户端。
@@ -21,8 +21,8 @@ python -m unittest discover -s tests
 node --test tests/qoder_native_test.cjs tests/qoder_desktop_test.cjs
 ```
 
-Windows 原生托盘可用 `python build_exe.py` 编译。客户端联调请使用空闲测试会话和示例项目。公开日志请先移除令牌、会话 ID、本机路径与业务消息。本地草图或临时诊断脚本可以放在已忽略的 `scratch/`。
+Windows 原生托盘可用 `python -m scripts.build_exe` 编译。客户端联调请使用空闲测试会话和示例项目。公开日志请先移除令牌、会话 ID、本机路径与业务消息。本地草图或临时诊断脚本可以放在已忽略的 `scratch/`。
 
 ## In English
 
-Run `python demo.py` from the checkout for a round trip with two local test roles. For a first contribution, report a reproducible setup problem or [share a client integration](https://github.com/Shrbuz/agents-chat/issues/new?template=client.yml). Include the OS, client version, expected behavior and observed result. A short demonstration showing which of two open chats received the message is particularly helpful. Use sample data and redact account details.
+Run `python -m scripts.demo` from the checkout for a round trip with two local test roles. For a first contribution, report a reproducible setup problem or [share a client integration](https://github.com/Shrbuz/agents-chat/issues/new?template=client.yml). Include the OS, client version, expected behavior and observed result. A short demonstration showing which of two open chats received the message is particularly helpful. Use sample data and redact account details.

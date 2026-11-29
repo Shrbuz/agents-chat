@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from build_exe import ROOT, compiler
+from scripts.build_exe import ROOT, compiler
 
 
 @unittest.skipUnless(os.name == "nt", "requires WinForms")

@@ -147,7 +147,7 @@ def main():
     destination = args.destination.resolve()
     if destination == ROOT or destination in ROOT.parents or ROOT in destination.parents:
         raise SystemExit("安装目录必须与源码目录独立。")
-    from build_exe import build_all
+    from scripts.build_exe import build_all
     launcher, cli = build_all(ROOT)
     # Preflight configuration before stopping an existing service.
     config_path = destination / "config.local.json"

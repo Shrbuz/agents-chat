@@ -14,7 +14,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").is_file() else "0.0.0"
 PYTHON_VERSION = "3.14.8"
 PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_VERSION}-embed-amd64.zip"
@@ -55,7 +57,7 @@ def extract_python(archive, destination):
 
 
 def copy_app(destination):
-    from build_exe import build_all
+    from scripts.build_exe import build_all
     build_all(ROOT)
     for name in ("bridge.py", "desktop_link.py", "opencode_desktop_link.py",
                  "qwen_desktop_link.py", "kimi_desktop_link.py", "qoder_desktop_link.py", "antigravity_desktop_link.py",

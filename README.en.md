@@ -14,7 +14,7 @@ Let several agent chats on one machine hand work to each other, return results a
 
 ![Agents Chat desktop island showing a task moving between roles in an example project](docs/assets/island.png)
 
-Try a round trip before connecting a model. From a source checkout with Python 3.11 or later, run `python demo.py`. Two local test roles send a task, return the result and acknowledge the inbox. Look for `"passed": true`. To test your own client or contribute a connector, see [Contributing](CONTRIBUTING.md).
+Try a round trip before connecting a model. From a source checkout with Python 3.11 or later, run `python -m scripts.demo`. Two local test roles send a task, return the result and acknowledge the inbox. Look for `"passed": true`. To test your own client or contribute a connector, see [Contributing](CONTRIBUTING.md).
 
 ---
 
@@ -319,7 +319,7 @@ The stdio MCP exposes task send/wait/query, inbox, registration and pull-executi
 - A paper ball follows each new collaboration message. The footer shows the most recent sender, recipient, action and time. Click an animal for its session details.
 - Drag the top grip or a project badge to move the island with the pointer. Release in either half of a monitor to glide to that edge and remember the drop height. Scroll for more projects and use the arrows for more roles. Hide the island from its context menu and double-click the system tray icon to bring it back.
 - `AgentsChat.Cli.exe`: the entry point for agents and scripts; the same directory also serves stdio MCP.
-- `python build_portable.py` produces `dist/AgentsChat-Portable/` and a zip with an embedded Python runtime — unpack and run.
+- `python -m scripts.build_portable` produces `dist/AgentsChat-Portable/` and a zip with an embedded Python runtime — unpack and run.
 - The tray menu also provides hub controls and access to the configuration and data folders. Animations use hub status updates without model calls.
 
 ---
@@ -373,8 +373,8 @@ python install.py                                  # install to the default loca
 python bridge.py --config config.local.json start  # run the hub from source
 python bridge.py status
 python -m unittest discover -s tests -v
-python build_exe.py                                # build tray and CLI
-python build_portable.py                           # build the portable archive
+python -m scripts.build_exe                                # build tray and CLI
+python -m scripts.build_portable                           # build the portable archive
 ```
 
 Design notes: [docs/architecture.md](docs/architecture.md). Integration: [docs/integration.md](docs/integration.md).

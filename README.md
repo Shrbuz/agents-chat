@@ -14,7 +14,7 @@
 
 ![悬浮岛展示示例项目的角色状态和派活记录](docs/assets/island.png)
 
-**先试一次派活。** 在源码目录用 Python 3.11 或更高版本运行 `python demo.py`。两个本地测试角色会完成派活、回传和收件确认，终端显示 `"passed": true` 即成功，整个示例无需模型账号。要验证自己使用的客户端或贡献连接器，请看[贡献指南](CONTRIBUTING.md)。
+**先试一次派活。** 在源码目录用 Python 3.11 或更高版本运行 `python -m scripts.demo`。两个本地测试角色会完成派活、回传和收件确认，终端显示 `"passed": true` 即成功，整个示例无需模型账号。要验证自己使用的客户端或贡献连接器，请看[贡献指南](CONTRIBUTING.md)。
 
 ---
 
@@ -321,7 +321,7 @@ stdio MCP 暴露任务收发、查询、注册以及拉取执行工具。OpenCod
 - 角色之间的新协作消息会触发纸团动画。底部显示最近一条的发送方、接收方、动作和时间。点动物打开该角色的会话详情。
 - 按住岛顶把手或项目徽章拖动，悬浮岛会跟随鼠标。松手时，它会滑到鼠标所在显示器的左侧或右侧边缘，并记住高度。项目较多时可滚动徽章，角色较多时可点击左右箭头翻页。右键可收起悬浮岛，双击系统托盘图标可重新显示。
 - `AgentsChat.Cli.exe`：Agent 与脚本使用的命令入口，同一目录也提供 stdio MCP。
-- 便携版由 `python build_portable.py` 生成 `dist/AgentsChat-Portable/` 与 zip，自带 Python 嵌入式运行时，解压即用。
+- 便携版由 `python -m scripts.build_portable` 生成 `dist/AgentsChat-Portable/` 与 zip，自带 Python 嵌入式运行时，解压即用。
 - 托盘菜单仍可启停后台和打开配置、数据目录。动画读取 Hub 状态，空闲时不调用模型。
 
 ---
@@ -375,8 +375,8 @@ python install.py                                  # 安装到默认位置
 python bridge.py --config config.local.json start  # 直接从源码起后台
 python bridge.py status
 python -m unittest discover -s tests -v
-python build_exe.py                                # 编译托盘与 CLI
-python build_portable.py                           # 生成便携包
+python -m scripts.build_exe                                # 编译托盘与 CLI
+python -m scripts.build_portable                           # 生成便携包
 ```
 
 设计说明见 [docs/architecture.md](docs/architecture.md)，集成方式见 [docs/integration.md](docs/integration.md)。

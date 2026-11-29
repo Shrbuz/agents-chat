@@ -27,7 +27,7 @@ jobs:
         run: python -m unittest discover -s tests
 
       - name: Build portable package
-        run: python build_portable.py
+        run: python -m scripts.build_portable
 
       - name: Prepare release assets
         shell: pwsh

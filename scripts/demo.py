@@ -6,10 +6,12 @@ import time
 import uuid
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
 from bridge.cli import start
 from bridge.client import Client
-
-ROOT = Path(__file__).resolve().parent
 
 
 def main():
