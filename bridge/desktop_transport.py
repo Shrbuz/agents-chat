@@ -1,4 +1,6 @@
 """Opt-in desktop transports. Never silently fall back to a new CLI session."""
+from .session_clients import TRANSPORTS as PROVIDER_TRANSPORTS
+
 import json
 import os
 from pathlib import Path
@@ -246,7 +248,7 @@ class DesktopHub:
             binding = self.bindings.get(agent) or {}
             if binding.get("transport") != transport:
                 raise ValueError("transport_report_binding_mismatch")
-            if transport == "antigravity_native" and binding.get("session_id") != session_id:
+            if (transport == "antigravity_native" or transport in PROVIDER_TRANSPORTS) and binding.get("session_id") != session_id:
                 raise ValueError("transport_report_binding_mismatch")
             previous = self.transport_status.get(agent, {})
             now = time.time()
@@ -295,7 +297,7 @@ class DesktopHub:
         if not transport:
             return {"state": "unbound", "transport": None, "online": False}
         item = dict(self.transport_status.get(agent) or {})
-        if transport == "antigravity_native" and item.get("observed_session_id") != binding.get("session_id"):
+        if (transport == "antigravity_native" or transport in PROVIDER_TRANSPORTS) and item.get("observed_session_id") != binding.get("session_id"):
             return {"state": "reconnecting", "transport": transport, "online": False}
         item.setdefault("transport", transport)
         if transport == "codex_app_tools":
@@ -308,6 +310,11 @@ class DesktopHub:
                 item.update({"state": "reconnecting", "online": False})
                 return item
         updated = float(item.get("updated_at") or 0)
+        if transport in PROVIDER_TRANSPORTS:
+            item["on_demand"] = True
+            if not item.get("failure_kind") and (not updated or time.time() - updated > 95):
+                item.update(state="on_demand", online=False)
+                return item
         if not updated or time.time() - updated > 95:
             item.update({"state": "offline", "online": False,
                          "failure_kind": item.get("failure_kind") or "connector_heartbeat_stale"})

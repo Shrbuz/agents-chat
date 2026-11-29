@@ -84,6 +84,8 @@ class AgentChatBridge:
                 address = project["roles"].get(local_role)
                 if not directory or not address:
                     continue
+                if (self.config.get("endpoints", {}).get(address) or {}).get("adapter") == "lingma":
+                    continue
                 resolved[bus_role] = {"directory": directory, "address": address,
                                       "local_role": local_role}
             prepared.append({"id": pid, "root": project["root"], "bus": bus,
@@ -419,7 +421,7 @@ class AgentChatBridge:
         for item in existing.values():
             if item["id"] in retried or item["state"] in ("queued", "running", "succeeded"):
                 continue
-            if (item.get("result") or {}).get("error") == "antigravity_delivery_uncertain":
+            if (item.get("result") or {}).get("error") in ("antigravity_delivery_uncertain", "provider_delivery_uncertain", "provider_recipient_changed", "cloud_session_cannot_read_local_bus"):
                 continue
             self.store.requeue_wakeup(item["id"], {
                 "error": (item.get("result") or {}).get("error") or "wakeup_not_delivered",
