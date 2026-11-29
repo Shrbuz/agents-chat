@@ -12,6 +12,10 @@
 - **按需启动**：不设开机自启；用到它的会话自己拉起后台
 - **看得见**：任务可推到正在使用的 Codex / Qoder / Qwen Code / Kimi Code / OpenCode / DSH 聊天。Antigravity 桌面版可自动唤醒文件总线任务，WorkBuddy 通过本地 MCP 参与收发。
 
+![悬浮岛展示示例项目的角色状态和派活记录](docs/assets/island.png)
+
+**先试一次派活。** 在源码目录用 Python 3.11 或更高版本运行 `python demo.py`。两个本地测试角色会完成派活、回传和收件确认，终端显示 `"passed": true` 即成功，整个示例无需模型账号。要验证自己使用的客户端或贡献连接器，请看[贡献指南](CONTRIBUTING.md)。
+
 ---
 
 ## 目录
@@ -273,7 +277,7 @@ agents-chat --project <项目ID> join --role agy --transport antigravity_native 
 
 用 `bus request --mode standard|strict` 派活，目标会话被唤醒后用 `bus inbox` 读任务、用 `bus result` 回报。发起方用 `bus verify` 验收。`notify` 的成功回执只确认投递，Antigravity 角色的任务直接使用文件总线。
 - **WorkBuddy**：本地 stdio MCP 拉取模式；运行 `workbuddy setup --project <项目>` 后，新聊天可领取任务、回传结果并给其他角色派活。
-- **Trae（暂不支持）**：Trae 支持 MCP、Skill 与 VSIX，但当前没有公开接口可定位真实聊天、向指定既有聊天主动投递消息并观察本轮完成；只能做需要聊天主动领取任务的 `mcp_pull`，体验不符合桌面聊天绑定目标，因此暂不提供 adapter、setup 或伪装成原生唤醒。
+- **TRAE**：当前版本尚未接入。TRAE CLI 已有会话恢复与 JSONL 输出接口，CLI 与正在使用的 IDE 聊天能否同步还需实机验证。见[客户端调研记录](docs/client-research.md)。
 - **Claude Desktop / Claude Code（已调查、暂不支持）**：Windows Desktop 的本地 Code 会话会暴露 `local_...` 宿主 ID、底层 Claude Code session ID 与在线状态，但公开 CLI 的 `--desktop --resume` 只能定位会话，不能携带 prompt；非交互 `--resume --print` 又使用独立 CLI 的登录态与 provider，不能复用 Desktop 会话的宿主认证。Desktop 内部虽有跨会话 `send_message`，目前没有公开给外部程序的调用入口。Agents Chat 因此不提供 `claude_native`、setup 或 UI 自动化伪装；本地 MCP 只能让 Claude 会话主动调用工具，不等于外部唤醒指定会话。
 - **DSH**：由宿主插件自动绑定，不需要 `join`。
 - 绑定是显式路由；绑定角色有排队/执行中任务时拒绝改绑，不会静默退回 CLI。
@@ -306,7 +310,7 @@ kimi status [--session ID] [--root DIR] [--url URL]
 
 ## MCP
 
-stdio MCP 暴露任务收发、查询、注册以及拉取执行工具。OpenCode 从每次 MCP 调用的宿主元数据绑定真实 session；WorkBuddy 使用 `bridge_pull` / `bridge_complete`。完整列表与配置方式见 [INTEGRATION.md](INTEGRATION.md)。
+stdio MCP 暴露任务收发、查询、注册以及拉取执行工具。OpenCode 从每次 MCP 调用的宿主元数据绑定真实 session；WorkBuddy 使用 `bridge_pull` / `bridge_complete`。完整列表与配置方式见 [docs/integration.md](docs/integration.md)。
 
 ---
 
@@ -360,7 +364,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\
 - 桌面绑定依赖厂商版本相关入口，更新桌面应用后可能需要重新绑定或重启 Qoder 原生连接；Qwen/Kimi Code 更新后会重新做 capability 探测，协议不满足时明确离线。
 - Agent 主程序、daemon 未启动或系统重启后尚未恢复时记为离线/不可用，不累计为投递失败；真实链路故障按“一个未恢复故障”展示，探测采用有上限的退避重试，旧版累计计数会在升级后自动归一化。
 - macOS 只在 Git bash 下验证过 `install.sh`，真实机器待验。
-- 可公开复现的检查记录见 [VERIFICATION.md](VERIFICATION.md)。
+- 可公开复现的检查记录见 [docs/verification.md](docs/verification.md)。
 
 ---
 
@@ -370,12 +374,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\
 python install.py                                  # 安装到默认位置
 python bridge.py --config config.local.json start  # 直接从源码起后台
 python bridge.py status
-python -m unittest discover -s tests -v            # 188 项测试
+python -m unittest discover -s tests -v
 python build_exe.py                                # 编译托盘与 CLI
 python build_portable.py                           # 生成便携包
 ```
 
-设计说明见 [DESIGN.md](DESIGN.md)，集成方式见 [INTEGRATION.md](INTEGRATION.md)。
+设计说明见 [docs/architecture.md](docs/architecture.md)，集成方式见 [docs/integration.md](docs/integration.md)。
 
 ---
 

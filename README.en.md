@@ -12,6 +12,10 @@ Let several agent chats on one machine hand work to each other, return results a
 - **Started on demand**: no login autostart; whichever session needs it starts the hub
 - **Visible**: tasks can be delivered into an open Codex / Qoder / Qwen Code / Kimi Code / OpenCode / DSH chat; WorkBuddy participates through local MCP
 
+![Agents Chat desktop island showing a task moving between roles in an example project](docs/assets/island.png)
+
+Try a round trip before connecting a model. From a source checkout with Python 3.11 or later, run `python demo.py`. Two local test roles send a task, return the result and acknowledge the inbox. Look for `"passed": true`. To test your own client or contribute a connector, see [Contributing](CONTRIBUTING.md).
+
 ---
 
 ## Contents
@@ -271,6 +275,7 @@ To move an existing role from a different client, use `session migrate-and-takeo
 
 Send work with `bus request --mode standard|strict`. The woken conversation reads its inbox and reports using `bus result`. The requester verifies the work through the bus. A successful `notify` confirms delivery.
 - **WorkBuddy**: local stdio MCP pull mode; run `workbuddy setup --project <project>` and new chats can claim work, return results and dispatch to peers.
+- **TRAE**: pending integration. The CLI exposes session resume and JSONL output. Delivery into an already open IDE chat still needs a live test. See the [client research notes](docs/client-research.md).
 - **Claude Desktop / Claude Code (investigated, not currently supported)**: a local Windows Desktop Code session exposes a `local_...` host ID, its underlying Claude Code session ID and liveness, but the public CLI's `--desktop --resume` can only locate the session and cannot carry a prompt. Non-interactive `--resume --print` instead uses the standalone CLI's own authentication and provider, so it cannot reuse the Desktop host's authenticated session. Desktop has an internal cross-session `send_message`, but no public external call surface for it. Agents Chat therefore does not provide `claude_native`, setup, or UI automation disguised as native delivery; local MCP lets a Claude chat invoke tools, but does not let an external sender wake a specific chat.
 - **DSH**: bound automatically by the host plugin; `join` is not needed.
 - A binding is explicit routing: rebinding is refused while the role has queued or running work, and it never silently falls back to the CLI.
@@ -303,7 +308,7 @@ Every command accepts `--config`, `--state` and `--project`; inside a project di
 
 ## MCP
 
-The stdio MCP exposes task send/wait/query, inbox, registration and pull-execution tools. OpenCode binds the real host session from MCP metadata; WorkBuddy uses `bridge_pull` / `bridge_complete`. See [INTEGRATION.md](INTEGRATION.md) for the full list and wiring.
+The stdio MCP exposes task send/wait/query, inbox, registration and pull-execution tools. OpenCode binds the real host session from MCP metadata; WorkBuddy uses `bridge_pull` / `bridge_complete`. See [docs/integration.md](docs/integration.md) for the full list and wiring.
 
 ---
 
@@ -357,7 +362,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\
 - Desktop bindings depend on vendor-specific entry points; after an app update you may need to rebind or restart Qoder. Qwen/Kimi Code updates are capability-probed and become explicitly offline when their required protocol is absent.
 - An Agent host or daemon that is not running, or has not reconnected after a system restart, is reported as offline/unavailable instead of accumulating delivery failures. A real transport fault is displayed as one unresolved fault, probes use bounded backoff, and legacy counters are normalized during upgrade.
 - `install.sh` for macOS was only exercised under Git bash; a real Mac has not been verified yet.
-- Reproducible checks are recorded in [VERIFICATION.md](VERIFICATION.md).
+- Reproducible checks are recorded in [docs/verification.md](docs/verification.md).
 
 ---
 
@@ -367,12 +372,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\
 python install.py                                  # install to the default location
 python bridge.py --config config.local.json start  # run the hub from source
 python bridge.py status
-python -m unittest discover -s tests -v            # 188 tests
+python -m unittest discover -s tests -v
 python build_exe.py                                # build tray and CLI
 python build_portable.py                           # build the portable archive
 ```
 
-Design notes: [DESIGN.md](DESIGN.md). Integration: [INTEGRATION.md](INTEGRATION.md).
+Design notes: [docs/architecture.md](docs/architecture.md). Integration: [docs/integration.md](docs/integration.md).
 
 ---
 

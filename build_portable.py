@@ -59,10 +59,11 @@ def copy_app(destination):
     build_all(ROOT)
     for name in ("bridge.py", "desktop_link.py", "opencode_desktop_link.py",
                  "qwen_desktop_link.py", "kimi_desktop_link.py", "qoder_desktop_link.py", "antigravity_desktop_link.py",
-                 "launch_qoder_native.py", "config.example.json", "README.md", "DESIGN.md", "INTEGRATION.md",
-                 "VERIFICATION.md", "HANDOFF.md", "install.ps1", "uninstall.ps1", "LICENSE", "VERSION"):
+                 "launch_qoder_native.py", "config.example.json", "README.md", "docs/architecture.md", "docs/integration.md",
+                 "docs/verification.md", "README.en.md", "CONTRIBUTING.md", "docs/client-research.md", "docs/assets/island.png", "install.ps1", "uninstall.ps1", "LICENSE", "VERSION"):
         source = ROOT / name
         if source.is_file():
+            (destination / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination / name)
     shutil.copytree(ROOT / "bridge", destination / "bridge", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))

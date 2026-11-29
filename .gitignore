@@ -31,3 +31,7 @@ COPY-MANIFEST.json
 
 # machine-specific DSH overlay
 connectors/dsh-host/cordis.patch.yml
+
+# Local prototypes and one-off diagnostics
+/design/agents-chat-status-concept/
+/scratch/

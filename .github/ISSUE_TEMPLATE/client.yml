@@ -1,0 +1,22 @@
+name: 客户端接入 / Client integration
+description: 提供新客户端的公开接口或实测结果 / Share a documented API or a test result
+title: "[Client] "
+body:
+  - type: input
+    id: client
+    attributes:
+      label: 客户端、版本和系统 / Client, version and OS
+      placeholder: e.g. CodeBuddy Code 2.x Web UI, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: 官方文档或源码 / Official documentation or source
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 已验证的行为 / What have you verified?
+      description: 能否定位已有聊天、向它投递并观察回执？仅有文档线索也欢迎。请隐去 token、真实会话 ID 和私人项目路径。
+    validations:
+      required: true
