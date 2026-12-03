@@ -121,7 +121,12 @@ class McpProcess:
         if self.closed:
             return
         self.closed = True
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            # Closing a buffered pipe can flush to a host that already exited
+            # (EINVAL on Windows). Still reap the old process before reconnecting.
+            pass
         try:
             self.process.wait(timeout=2)
         except subprocess.TimeoutExpired:

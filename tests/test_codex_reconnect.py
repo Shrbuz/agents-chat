@@ -5,12 +5,13 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from bridge.broker import Broker
 from bridge.codex_activity import read_activity
 from bridge.codex_connection import load_registry, update_connection
+from bridge.desktop_transport import CodexDesktop, McpProcess
 
 
 class CodexReconnectTests(unittest.TestCase):
@@ -115,6 +116,38 @@ class CodexReconnectTests(unittest.TestCase):
                                (generation, 0, "previous-chat")):
             observer.latest = (gen, time.monotonic() - age, {chat: "active"})
             self.assertEqual(leader()["session_activity"], "unknown")
+
+    def test_activity_reconnects_when_dead_pipe_fails_on_write_and_close(self):
+        generation = self.bind_codex_roles(self.connection(
+            r"\\.\pipe\codex-app-tools-A", self.node_a, "management"))
+        # Model an initialized MCP client whose host has since exited.
+        dead = McpProcess.__new__(McpProcess)
+        dead.process = Mock()
+        dead.sequence = 0
+        dead.closed = False
+        dead.process.stdin.write.side_effect = OSError(22, "Invalid argument")
+        dead.process.stdin.close.side_effect = OSError(22, "Invalid argument")
+        with patch("bridge.desktop_transport.McpProcess", return_value=dead):
+            old = CodexDesktop({"command": [], "pipe": "fixture", "origin_thread": "management"})
+
+        recovered = Mock()
+        recovered.call.return_value = {"threads": [
+            {"id": "leader-chat", "hostId": "local", "status": "active"},
+            {"id": "tester-chat", "hostId": "local", "status": "idle"}]}
+        observer = self.broker.codex_activity
+        stop = threading.Event()
+        snapshots = []
+        def after_poll(delay):
+            snapshots.append(observer.snapshot(generation))
+            if len(snapshots) == 2:
+                stop.set()
+
+        with patch("bridge.codex_activity.CodexDesktop", side_effect=[old, recovered]), \
+                patch.object(stop, "wait", side_effect=after_poll):
+            observer.run(stop)
+        self.assertEqual(snapshots, [{}, {"leader-chat": "active", "tester-chat": "idle"}])
+        dead.process.wait.assert_called_once()
+        dead.process.stdout.close.assert_called_once()
 
     def test_concurrent_connection_updates_are_serialized(self):
         barrier = threading.Barrier(8)
