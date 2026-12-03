@@ -723,14 +723,7 @@ namespace AgentsChatLauncher
                     delegate (string path) { OpenFolder(path); },
                     delegate (string projectId, string address) { SwitchSession(projectId, address); });
             panel.SetStatus(lastStatus, configPath, stateDir);
-            if (!panel.Visible)
-                panel.Show();
-            else
-            {
-                if (panel.WindowState == FormWindowState.Minimized)
-                    panel.WindowState = FormWindowState.Normal;
-                panel.Activate();
-            }
+            panel.ShowForUser();
         }
 
         private void OpenPanelForRole(string projectId, string address)

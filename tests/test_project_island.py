@@ -17,3 +17,7 @@ class IslandTests(unittest.TestCase):
                             "/out:" + str(exe), *map(str, (ROOT / "launcher").glob("*.cs")),
                             str(ROOT / "tests/windows/IslandInteraction.cs")], check=True)
             subprocess.run([str(exe)], cwd=folder, check=True, timeout=30)
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = subprocess.SW_HIDE
+            subprocess.run([str(exe), "--check-details"], cwd=folder, startupinfo=startup, check=True, timeout=30)

@@ -551,6 +551,22 @@ namespace AgentsChatLauncher
     {
         private readonly StatusDashboard dashboard;
 
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr window, int command);
+
+        internal void ShowForUser()
+        {
+            const int SW_SHOW = 5, SW_RESTORE = 9;
+            if (!Visible) Show();
+            // A tray launched with SW_HIDE can have Visible == true after Show()
+            // even though the native details window is still hidden.
+            if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, SW_RESTORE);
+            else if (!IsWindowVisible(Handle)) ShowWindow(Handle, SW_SHOW);
+            Activate();
+        }
+
         public StatusForm(Action startStop, Action stopAndExit, Action refresh, Action<string> openFolder,
                           Action<string, string> takeover)
         {
@@ -1812,9 +1828,14 @@ namespace AgentsChatLauncher
                 return;
             }
             showMore = false;
+            if (hit.Kind == "refresh")
+            {
+                Invalidate();
+                refresh();
+                return;
+            }
             owner.Hide();
             if (hit.Kind == "open") openPanel();
-            else if (hit.Kind == "refresh") refresh();
             else if (hit.Kind == "toggle") toggle();
             else if (hit.Kind == "config") openConfig();
             else if (hit.Kind == "data") openData();

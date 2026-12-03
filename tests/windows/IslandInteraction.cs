@@ -16,6 +16,10 @@ internal static class IslandInteraction
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
     private static T Get<T>(ProjectIsland form, string name)
     {
         return (T) typeof(ProjectIsland).GetField(name, Private).GetValue(form);
@@ -186,10 +190,53 @@ internal static class IslandInteraction
         Check(!Get<bool>(form,"dragArmed") && Get<bool>(form,"docking"),"capture loss left the island stranded");
         Invoke(form,"AdvanceFrame",Get<double>(form,"dockStarted")+1,new Point(-10,-10));
     }
+    private static int CheckDetailsVisibility()
+    {
+        using (var form = new StatusForm(() => {}, () => {}, () => {}, path => {}, (p, r) => {}))
+        {
+            form.ShowForUser();
+            Check(IsWindowVisible(form.Handle), "first details window remained hidden");
+            // The native window can be hidden while WinForms still considers the form shown.
+            ShowWindow(form.Handle, 0);
+            form.ShowForUser();
+            Check(IsWindowVisible(form.Handle), "native-hidden details did not reopen");
+            form.WindowState = FormWindowState.Minimized;
+            form.ShowForUser();
+            Check(form.WindowState != FormWindowState.Minimized && IsWindowVisible(form.Handle),
+                  "minimized details did not restore");
+            form.Close();
+            Check(!IsWindowVisible(form.Handle), "close should hide details");
+            form.ShowForUser();
+            Check(IsWindowVisible(form.Handle), "closed details did not reopen");
+        }
+        return 0;
+    }
+
+    private static void CheckTrayRefresh()
+    {
+        int requests = 0;
+        using (var popup = new TrayPopoverForm(() => {}, () => requests++, () => {}, () => {},
+                                               () => {}, () => {}, () => {}, (p, r) => {}))
+        {
+            popup.ShowNearTray(Screen.PrimaryScreen.WorkingArea.Location);
+            var canvas = (TrayPopoverCanvas)popup.Controls[0];
+            canvas.Refresh();
+            var hits = (List<HitRegion>)typeof(TrayPopoverCanvas).GetField("hits", Private).GetValue(canvas);
+            MouseEventArgs click = Mouse(hits.Single(hit => hit.Kind == "refresh").Bounds);
+            for (int i = 1; i <= 2; i++)
+            {
+                typeof(TrayPopoverCanvas).GetMethod("OnMouseDown", Private).Invoke(canvas, new object[] { click });
+                popup.SetStatus(null, "", "");
+                Check(requests == i && IsWindowVisible(popup.Handle), "refresh dismissed the tray popup");
+            }
+        }
+    }
     [STAThread]
     public static int Main(string[] args)
     {
         Application.EnableVisualStyles();
+        if (args.Length == 1 && args[0] == "--check-details") return CheckDetailsVisibility();
+        CheckTrayRefresh();
         CheckCatalogArtwork();
         CheckIconChoices();
         string selected = null;
@@ -361,7 +408,9 @@ internal static class IslandInteraction
             Check(current.Resolve("project/camera", -1) == 13 && current.Resolve("project/overflow", -1) == 8,
                   "camera and legacy generated forest changed after reload");
             int detailsOpened = 0;
-            using (var form = new ProjectIsland((p, r) => {}, () => { detailsOpened++; }, position))
+            string openedProject = null, openedRole = null;
+            using (var form = new ProjectIsland((p, r) => { openedProject = p; openedRole = r; },
+                                                () => { detailsOpened++; }, position))
             {
                 form.SetSnapshot(snapshot);
                 // Windows asks the owner whether to activate before delivering a click to an inactive island.
@@ -389,6 +438,10 @@ internal static class IslandInteraction
                 // The snapshot can reorder while the user is choosing an icon.
                 snapshot.Projects.Reverse();
                 form.SetSnapshot(snapshot);
+                var details = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "会话详情");
+                details.PerformClick();
+                Application.DoEvents();
+                Check(openedProject == "alpha" && openedRole == null, "details lost the original project after refresh");
                 first.DropDownItems[14].PerformClick();
                 ToolStripMenuItem beta = IconChoices(form, "projectHits", 0);
                 Check(!beta.DropDownItems[beta.DropDownItems.Count - 1].Enabled, "edited the wrong project after refresh");
@@ -397,6 +450,10 @@ internal static class IslandInteraction
                 for (int i = 0; i < 2; i++)
                 {
                     ToolStripMenuItem pets = IconChoices(form, "roleHits", i);
+                    details.PerformClick();
+                    Application.DoEvents();
+                    Check(openedProject == "alpha" && openedRole == (i == 0 ? "alpha.lead" : "alpha.test"),
+                          "role menu opened the wrong details");
                     Check(pets.Text == "更换角色图标" && pets.DropDownItems.Count == 13 + 2 &&
                           pets.DropDownItems[12].Image != null, "missing animal choices or preview");
                     pets.DropDownItems[12].PerformClick();

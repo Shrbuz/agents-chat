@@ -69,6 +69,7 @@ namespace AgentsChatLauncher
                                       Floor = IslandArt.C(0x373541);
         private readonly Action<string, string> openRole;
         private readonly Action openDetails;
+        private Action menuDetails;
         private readonly string positionFile;
         private readonly IslandIconPreferences icons;
         private readonly Timer timer = new Timer();
@@ -115,7 +116,7 @@ namespace AgentsChatLauncher
             TopMost = true;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Shell;
-            menu.Items.Add("会话详情", null, delegate { openDetails(); });
+            menu.Items.Add("会话详情", null, delegate { BeginInvoke(menuDetails); });
             menu.Items.Add("收起到系统托盘", null, delegate {
                 Collapse();
                 UpdateReveal(false);
@@ -644,11 +645,13 @@ namespace AgentsChatLauncher
         }
         private void PrepareIconMenu(Point point)
         {
+            menuDetails = openDetails;
             menu.ClearIconChoices();
             int badge = Array.FindIndex(projectHits, r => r.Contains(point));
             if (badge >= 0)
             {
                 ProjectSnapshot target = snapshot.Projects[firstProject + badge];
+                menuDetails = delegate { openRole(target.Id, null); };
                 string key = "project/" + target.Id;
                 var options = Enumerable.Range(0, IslandArt.ProjectCount);
                 menu.AddIconChoices(true, options, ProjectStyle(target), icons.HasChoice(key),
@@ -659,6 +662,7 @@ namespace AgentsChatLauncher
                 int pet = Array.FindIndex(roleHits, r => r.Contains(point));
                 if (pet < 0) return;
                 RoleSnapshot target = project.Roles[firstRole + pet];
+                menuDetails = delegate { openRole(target.ProjectId, target.Address); };
                 string key = "role/" + target.Address;
                 menu.AddIconChoices(false, Enumerable.Range(0, IslandArt.Count), RoleSpecies(target),
                                     icons.HasChoice(key), index => SaveIcon(key, index));
