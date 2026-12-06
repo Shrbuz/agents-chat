@@ -253,6 +253,35 @@ namespace AgentsChatLauncher
         internal string Version = "";
         internal readonly List<ProjectSnapshot> Projects = new List<ProjectSnapshot>();
         internal readonly List<IslandMessage> Traffic = new List<IslandMessage>();
+        private TimeSpan receivedAt;
+
+        // A failed poll has no project inventory. Only a complete response can remove projects.
+        internal StatusSnapshot AfterPoll(Dictionary<string, object> status, TimeSpan now, bool endpointPresent)
+        {
+            StatusSnapshot next = From(status);
+            if (next.Running)
+            {
+                next.receivedAt = now;
+                return next;
+            }
+            if (!Running || (endpointPresent && now - receivedAt < TimeSpan.FromSeconds(18)))
+                return this;
+
+            next.Version = Version;
+            foreach (ProjectSnapshot source in Projects)
+            {
+                var project = new ProjectSnapshot { Id = source.Id, Name = source.Name };
+                foreach (RoleSnapshot r in source.Roles)
+                    project.Roles.Add(new RoleSnapshot {
+                        ProjectId = r.ProjectId, ProjectName = r.ProjectName, Address = r.Address,
+                        Role = r.Role, Adapter = r.Adapter, Description = r.Description,
+                        Transport = r.Transport, Mode = r.Mode, SessionId = r.SessionId, SessionTitle = r.SessionTitle,
+                        StateLabel = "状态待刷新", IslandLabel = "等信号", VisualState = TrayVisualState.Offline
+                    });
+                next.Projects.Add(project);
+            }
+            return next;
+        }
 
         internal IEnumerable<RoleSnapshot> Roles
         {
@@ -271,9 +300,11 @@ namespace AgentsChatLauncher
         internal static StatusSnapshot From(Dictionary<string, object> status)
         {
             StatusSnapshot snapshot = new StatusSnapshot();
-            if (status == null) return snapshot;
-            snapshot.Running = true;
             Dictionary<string, object> health = TrayApp.Value(status, "health");
+            Dictionary<string, object> rolesRoot = TrayApp.Value(status, "roles");
+            object projectsValue;
+            if (health == null || rolesRoot == null || !rolesRoot.TryGetValue("projects", out projectsValue)
+                || !(projectsValue is System.Collections.IList)) return snapshot;
             snapshot.Degraded = Bool(health, "degraded");
             snapshot.Version = StringValue(health, "version");
             Dictionary<string, object> states = TrayApp.Value(health, "states");
@@ -289,28 +320,27 @@ namespace AgentsChatLauncher
                     snapshot.PendingResultWakeups += TrayApp.Number(item, "pending_result_wakeups");
                 }
             }
-            Dictionary<string, object> rolesRoot = TrayApp.Value(status, "roles");
             object traffic;
-            if (rolesRoot != null && rolesRoot.TryGetValue("traffic", out traffic))
+            if (rolesRoot.TryGetValue("traffic", out traffic))
                 foreach (object item in TrayApp.Sequence(traffic))
                 {
                     IslandMessage message = IslandMessage.From(item as Dictionary<string, object>);
                     if (message != null) snapshot.Traffic.Add(message);
                 }
-            object projectsValue = rolesRoot != null && rolesRoot.ContainsKey("projects") ? rolesRoot["projects"] : null;
             foreach (object projectValue in TrayApp.Sequence(projectsValue))
             {
                 Dictionary<string, object> data = projectValue as Dictionary<string, object>;
-                if (data == null) continue;
+                object roleValues;
+                if (String.IsNullOrWhiteSpace(StringValue(data, "id")) || !data.TryGetValue("roles", out roleValues)
+                    || !(roleValues is System.Collections.IList)) return new StatusSnapshot();
                 ProjectSnapshot project = new ProjectSnapshot();
                 project.Id = StringValue(data, "id");
                 project.Name = StringValue(data, "name");
                 if (String.IsNullOrWhiteSpace(project.Name)) project.Name = project.Id;
-                object roleValues = data.ContainsKey("roles") ? data["roles"] : null;
                 foreach (object roleValue in TrayApp.Sequence(roleValues))
                 {
                     Dictionary<string, object> roleData = roleValue as Dictionary<string, object>;
-                    if (roleData == null) continue;
+                    if (roleData == null) return new StatusSnapshot();
                     project.Roles.Add(RoleSnapshot.From(project, roleData));
                 }
                 snapshot.Projects.Add(project);
@@ -319,6 +349,7 @@ namespace AgentsChatLauncher
             // metrics intentionally use the per-role business activity supplied by role_activity().
             snapshot.Queued = snapshot.Roles.Sum(role => role.QueuedTasks);
             snapshot.RunningTasks = snapshot.Roles.Sum(role => role.RunningTasks);
+            snapshot.Running = true;
             return snapshot;
         }
 
@@ -597,7 +628,7 @@ namespace AgentsChatLauncher
             RelayThemeIcon.UseDarkCaption(Handle);
         }
 
-        public void SetStatus(Dictionary<string, object> status, string configPath, string stateDir)
+        public void SetStatus(StatusSnapshot status, string configPath, string stateDir)
         {
             dashboard.SetStatus(status, configPath, stateDir);
         }
@@ -742,16 +773,15 @@ namespace AgentsChatLauncher
             animationTimer.Start();
         }
 
-        internal void SetStatus(Dictionary<string, object> status, string config, string state)
+        internal void SetStatus(StatusSnapshot next, string config, string state)
         {
             if (IsDisposed) return;
             if (InvokeRequired)
             {
-                try { BeginInvoke(new Action<Dictionary<string, object>, string, string>(SetStatus), status, config, state); }
+                try { BeginInvoke(new Action<StatusSnapshot, string, string>(SetStatus), next, config, state); }
                 catch { }
                 return;
             }
-            StatusSnapshot next = StatusSnapshot.From(status);
             UpdateRouteMotions(next);
             snapshot = next;
             configPath = config ?? "";
@@ -854,7 +884,7 @@ namespace AgentsChatLauncher
                 new Rectangle(SidebarWidth + 20, 0, 100, 56), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             Color stateColor = snapshot.Running ? (snapshot.Degraded ? RelayTheme.Warning : RelayTheme.Accent) : RelayTheme.Offline;
             RelayTheme.Dot(graphics, new PointF(SidebarWidth + 132, 28), stateColor, 7);
-            RelayTheme.TextLine(graphics, snapshot.Running ? (snapshot.Degraded ? "中枢需留意" : "中枢运行中") : "后台未运行",
+            RelayTheme.TextLine(graphics, snapshot.Running ? (snapshot.Degraded ? "中枢需留意" : "中枢运行中") : "中枢未连接",
                 RelayTheme.Font8, RelayTheme.Text2, new Rectangle(SidebarWidth + 142, 0, 150, 56),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             if (!String.IsNullOrWhiteSpace(snapshot.Version))
@@ -884,7 +914,7 @@ namespace AgentsChatLauncher
                 new Rectangle(health.X + 12, health.Y + 10, health.Width - 24, 18), TextFormatFlags.Left);
             Color healthColor = !snapshot.Running ? RelayTheme.Offline : snapshot.Degraded ? RelayTheme.Warning : RelayTheme.Accent;
             RelayTheme.Dot(graphics, new PointF(health.Right - 16, health.Y + 19), healthColor, 7);
-            string healthText = !snapshot.Running ? "后台未运行" : snapshot.Degraded
+            string healthText = !snapshot.Running ? "中枢未连接" : snapshot.Degraded
                 ? AttentionText() : snapshot.OnlineRoles + " 个角色在线，链路正常";
             RelayTheme.TextLine(graphics, healthText, RelayTheme.Font8, RelayTheme.Text3,
                 new Rectangle(health.X + 12, health.Y + 34, health.Width - 24, 34),
@@ -1557,9 +1587,9 @@ namespace AgentsChatLauncher
             }
         }
 
-        internal void SetStatus(Dictionary<string, object> status, string configPath, string stateDir)
+        internal void SetStatus(StatusSnapshot status, string configPath, string stateDir)
         {
-            canvas.SetStatus(StatusSnapshot.From(status));
+            canvas.SetStatus(status);
         }
 
         internal void ShowNearTray(Point cursor)
@@ -1651,7 +1681,7 @@ namespace AgentsChatLauncher
                 new Rectangle(52, 10, 180, 20), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             Color stateColor = snapshot.Running ? (snapshot.Degraded ? RelayTheme.Warning : RelayTheme.Accent) : RelayTheme.Offline;
             RelayTheme.Dot(graphics, new PointF(55, 38), stateColor, 7);
-            RelayTheme.TextLine(graphics, snapshot.Running ? (snapshot.Degraded ? "中枢需留意" : "中枢运行中") : "后台未运行",
+            RelayTheme.TextLine(graphics, snapshot.Running ? (snapshot.Degraded ? "中枢需留意" : "中枢运行中") : "中枢未连接",
                 RelayTheme.Font8, RelayTheme.Text3, new Rectangle(64, 29, 190, 18), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             Rectangle more = new Rectangle(Width - 44, 12, 28, 28);
             RelayTheme.Glyph(graphics, "more", new Rectangle(more.X + 5, more.Y + 5, 18, 18), RelayTheme.Text3);

@@ -309,7 +309,8 @@ namespace AgentsChatLauncher
         private TrayPopoverForm trayPanel;
         private bool busy;
         private string lastMessage = "";
-        private Dictionary<string, object> lastStatus;
+        private StatusSnapshot lastStatus = new StatusSnapshot();
+        private readonly Stopwatch pollClock = Stopwatch.StartNew();
 
         public TrayApp(string root)
         {
@@ -404,8 +405,7 @@ namespace AgentsChatLauncher
         public void Start()
         {
             OpenPanel();
-            RefreshAsync();
-            EnsureHubAsync();
+            RefreshAsync(ensureHub: true);
         }
 
         private static string ResolveState(string root, string config)
@@ -455,14 +455,14 @@ namespace AgentsChatLauncher
             catch { }
         }
 
-        private bool RefreshAsync(bool activityOnly = false)
+        private bool RefreshAsync(bool activityOnly = false, bool ensureHub = false)
         {
             if (Interlocked.Exchange(ref refreshPending, 1) != 0) return false;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    if (!activityOnly) Refresh();
+                    if (!activityOnly) Refresh(ensureHub);
                     else
                     {
                         lock (statusLock)
@@ -470,7 +470,7 @@ namespace AgentsChatLauncher
                             Dictionary<string, object> observations = TryStatus("antigravity_activity");
                             dispatcher.BeginInvoke(new Action(delegate
                             {
-                                if (island != null && !island.IsDisposed && island.Visible)
+                                if (observations != null && island != null && !island.IsDisposed && island.Visible)
                                     island.SetAntigravityActivity(observations);
                             }));
                         }
@@ -482,44 +482,43 @@ namespace AgentsChatLauncher
             return true;
         }
 
-        private void Refresh()
+        private void Refresh(bool ensureHub = false)
         {
             lock (statusLock)
             {
                 Dictionary<string, object> status = TryStatus();
-                lastStatus = status;
-                string text;
-                bool running = status != null;
-                if (!File.Exists(configPath))
-                    text = "Agents Chat · 未配置项目（让 Agent 运行 setup）";
-                else if (!running)
-                    text = "Agents Chat · 后台未运行";
-                else
+                if (ensureHub && !File.Exists(configPath))
+                    Balloon("尚未配置项目", "让 Agent 在项目目录运行 AgentsChat.Cli.exe setup --root <项目路径> --role <角色:适配器>。", ToolTipIcon.Info);
+                else if (ensureHub && status == null)
                 {
-                    Dictionary<string, object> health = Value(status, "health") as Dictionary<string, object>;
-                    int projects = health == null ? 0 : Number(health, "projects");
-                    int roles = health == null ? 0 : Number(health, "roles");
-                    text = "Agents Chat · 运行中 · " + projects + " 项目 / " + roles + " 角色";
+                    RunCli(new string[] { "--state", stateDir, "start", "--config", configPath }, 25000, true);
+                    status = TryStatus();
                 }
-                Dictionary<string, object> snapshot = status;
-                string message = text;
-                bool isRunning = running;
+                TimeSpan received = pollClock.Elapsed;
+                bool endpointPresent = File.Exists(Path.Combine(stateDir, "endpoint.json"));
                 try
                 {
-                    dispatcher.BeginInvoke(new Action(delegate { ApplyUi(snapshot, message, isRunning); }));
+                    dispatcher.BeginInvoke(new Action(delegate { ApplyUi(status, received, endpointPresent); }));
                 }
                 catch { }
             }
         }
 
-        private void ApplyUi(Dictionary<string, object> status, string text, bool running)
+        private void ApplyUi(Dictionary<string, object> status, TimeSpan received, bool endpointPresent)
         {
+            StatusSnapshot next = lastStatus.AfterPoll(status, received, endpointPresent);
+            if (next == lastStatus && lastMessage.Length > 0) return;
+            lastStatus = next;
+            Dictionary<string, object> health = Value(status, "health");
+            string text = !File.Exists(configPath) ? "Agents Chat · 未配置项目（让 Agent 运行 setup）"
+                : !next.Running ? "Agents Chat · 中枢未连接"
+                : "Agents Chat · 运行中 · " + next.Projects.Count + " 项目 / " + Number(health, "roles") + " 角色";
             if (text != lastMessage)
             {
                 lastMessage = text;
                 try { icon.Text = text.Length > 63 ? text.Substring(0, 63) : text; } catch { }
             }
-            TrayVisualState nextState = VisualState(status, running);
+            TrayVisualState nextState = VisualState(status, next.Running);
             if (nextState != trayVisualState)
             {
                 trayVisualState = nextState;
@@ -530,11 +529,11 @@ namespace AgentsChatLauncher
                 if (previous != null) previous.Dispose();
             }
             if (panel != null)
-                panel.SetStatus(status, configPath, stateDir);
+                panel.SetStatus(next, configPath, stateDir);
             if (island != null)
-                island.SetSnapshot(StatusSnapshot.From(status));
+                island.SetSnapshot(next);
             if (trayPanel != null)
-                trayPanel.SetStatus(status, configPath, stateDir);
+                trayPanel.SetStatus(next, configPath, stateDir);
         }
 
         private static TrayVisualState VisualState(Dictionary<string, object> status, bool running)
@@ -579,8 +578,8 @@ namespace AgentsChatLauncher
             web.ContentType = "application/json";
             web.Headers["Authorization"] = "Bearer " + Convert.ToString(endpoint["token"]);
             web.Proxy = null;
-            web.Timeout = 4000;
-            web.ReadWriteTimeout = 4000;
+            web.Timeout = method == "status" ? 12000 : 4000;
+            web.ReadWriteTimeout = web.Timeout;
             using (Stream stream = web.GetRequestStream())
                 stream.Write(body, 0, body.Length);
             using (HttpWebResponse response = (HttpWebResponse)web.GetResponse())
@@ -592,25 +591,6 @@ namespace AgentsChatLauncher
                 if (value.TryGetValue("result", out result)) return result;
                 throw new InvalidOperationException(Convert.ToString(value["error"]));
             }
-        }
-
-        private void EnsureHubAsync()
-        {
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                if (!File.Exists(configPath))
-                {
-                    Balloon("尚未配置项目", "让 Agent 在项目目录运行 AgentsChat.Cli.exe setup --root <项目路径> --role <角色:适配器>。", ToolTipIcon.Info);
-                    return;
-                }
-                if (TryStatus() != null)
-                {
-                    Refresh();
-                    return;
-                }
-                RunCli(new string[] { "--state", stateDir, "start", "--config", configPath }, 25000, true);
-                Refresh();
-            });
         }
 
         private void ToggleHub()
@@ -707,7 +687,7 @@ namespace AgentsChatLauncher
             if (island == null || island.IsDisposed)
             {
                 island = new ProjectIsland(OpenPanelForRole, OpenDetails, Path.Combine(stateDir, "island-position.local.txt"));
-                island.SetSnapshot(StatusSnapshot.From(lastStatus));
+                island.SetSnapshot(lastStatus);
             }
             if (!island.Visible) island.Show();
         }

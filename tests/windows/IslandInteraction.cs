@@ -231,6 +231,37 @@ internal static class IslandInteraction
             }
         }
     }
+    private static void CheckMissedPolls(ProjectIsland island)
+    {
+        var payload = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(
+            "{\"health\":{},\"roles\":{\"projects\":[{\"id\":\"p\",\"roles\":[{\"role\":\"lead\"," +
+            "\"address\":\"p.lead\",\"online\":true,\"running_tasks\":1}]}]}}");
+        var empty = new StatusSnapshot();
+        var live = empty.AfterPoll(payload, TimeSpan.Zero, true);
+        Check(live.Running && live.BusyRoles == 1, "expected the live project");
+        island.SetSnapshot(live);
+        Open(island, 0);
+        Rectangle rail = Get<Rectangle>(island, "rail"), pane = Get<Rectangle>(island, "pane");
+        var missing = live.AfterPoll(null, TimeSpan.FromSeconds(12), true);
+        Check(missing == live, "one slow poll discarded the latest reading");
+        var partial = new Dictionary<string, object> { { "health", payload["health"] } };
+        var stale = missing.AfterPoll(partial, TimeSpan.FromSeconds(30), true);
+        Check(!stale.Running && stale.Projects.Single().Id == "p" && stale.OnlineRoles == 0 &&
+              stale.BusyRoles == 0 && stale.Roles.Single().IslandLabel == "等信号", "lost topology or stale work still shown");
+        island.SetSnapshot(stale);
+        Check(Get<Rectangle>(island, "rail") == rail && Get<Rectangle>(island, "pane") == pane &&
+              Get<string>(island, "active") == "p", "a missed poll collapsed the island or the open project");
+        Check(stale.AfterPoll(null, TimeSpan.FromMinutes(3), true) == stale, "repeated outage changed the view");
+        Check(!live.AfterPoll(null, TimeSpan.FromSeconds(1), false).Running, "closed hub kept showing live activity");
+        live = stale.AfterPoll(payload, TimeSpan.FromMinutes(4), true);
+        island.SetSnapshot(live);
+        Check(live.BusyRoles == 1 && Get<Rectangle>(island, "pane") == pane, "recovery lost selection or live work");
+        ((Dictionary<string, object>)payload["roles"])["projects"] = new object[0];
+        var removed = live.AfterPoll(payload, TimeSpan.FromMinutes(5), true);
+        island.SetSnapshot(removed);
+        Check(removed.Running && removed.Projects.Count == 0 && Get<Rectangle[]>(island, "projectHits").Length == 0 &&
+              Get<Rectangle>(island, "pane").Width == 0, "an authoritative empty inventory was ignored");
+    }
     [STAThread]
     public static int Main(string[] args)
     {
@@ -246,6 +277,7 @@ internal static class IslandInteraction
                                      {},
                                      Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())))
         {
+            CheckMissedPolls(form);
             CheckAntigravityStates(form);
             StatusSnapshot snapshot = new StatusSnapshot { Running = true };
             ProjectSnapshot project = new ProjectSnapshot { Id = "fixture", Name = "Forest" };
