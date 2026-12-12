@@ -2,6 +2,11 @@
 
 本文件只记录可公开复现的检查。真实桌面聊天 ID、任务 ID、业务项目路径和本机截图不进入开源仓库。
 
+## 0.8.8 Codex 唤醒来源与悬浮岛刷新
+
+- `python -m unittest discover -s tests -p test_codex_wakeup_routing.py` 覆盖同项目优先、仅有跨项目连接时等待重试、连接恢复后沿用原通知编号，以及只有接收会话自身在线的情况。测试同时核对 Codex 转发会话、目标会话、正文和回执。
+- Windows 下运行 `python -m unittest discover -s tests -p test_project_island.py`，检查 Hub 状态超时后悬浮岛保留项目、刷新托盘时菜单保持打开，以及从项目打开会话详情。
+
 ## 0.8.7 Codex 活动状态重连
 
 运行 `python -m unittest discover -s tests -p test_codex_reconnect.py`。回归测试模拟 Codex 管道在写入和关闭时先后报错，验证 Hub 能回收旧进程，并在下一次采集时从新连接读回两个已绑定会话的忙闲状态。
