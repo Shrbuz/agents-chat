@@ -392,6 +392,12 @@ class AgentChatBridge:
             str(session),
         ))
 
+    @staticmethod
+    def _sender_address(project, event):
+        sender = event.get("from")
+        if sender:
+            return project["addresses"].get(sender, f"{project['id']}.{sender}")
+
     def _enqueue_wakeup_batch(self, project, bus_role, role, selected):
         session = self._bus_session(project, bus_role) or ("unbound:" + role["address"])
         pairs = [(event, action) for event, action in selected
@@ -441,7 +447,7 @@ class AgentChatBridge:
             "project_id": project.get("project_id") or project["id"],
             "task_id": event.get("task_id"), "message_id": event.get("message_id"),
             "sequence": event.get("sequence"), "type": event.get("type"),
-            "to": event.get("to"), "action": action,
+            "to": event.get("to"), "sender_address": self._sender_address(project, event), "action": action,
         } for event, action in fresh]
         payload = {"prompt": prompt, "timeout": 1800, "delivery_timeout": 30,
                    "context": [], "reply_mode": "mailbox", "queue_ttl": 86400,
@@ -655,6 +661,8 @@ class AgentChatBridge:
         payload = queue_task.get("payload") or {}
         if payload.get("kind") != "agent_chat_wakeup":
             return queue_task
+        if not payload.get("bus_events") and not payload.get("bus_event_id"):
+            return queue_task  # Direct notifications already carry the Hub sender.
         project_id = payload.get("project_id")
         candidates = ([item for item in self.projects if item["id"] == project_id]
                       if project_id else list(self.projects))
@@ -675,10 +683,11 @@ class AgentChatBridge:
                             and task.get("status") == "cancelled"):
                         action = "cancel"
                     if action:
-                        active.append({**item, "action": action})
+                        active.append({**item, "action": action, "sender_address":
+                                       self._sender_address(project, event) or item.get("sender_address")})
                 if not active:
                     return None
-                if len(active) != len(described):
+                if active != described:
                     role_pair = next(
                         ((name, role) for name, role in project["roles"].items()
                          if role["address"] == queue_task.get("target")), None)
@@ -712,7 +721,9 @@ class AgentChatBridge:
                     if (not action and event.get("type") == "cancel" and task
                             and task.get("status") == "cancelled"):
                         action = "cancel"
-                    return queue_task if action else None
+                    if not action:
+                        return None
+                    return {**queue_task, "payload": {**payload, "sender_address": self._sender_address(project, event)}}
         return queue_task
 
     def _bus_session(self, project, bus_role):

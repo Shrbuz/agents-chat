@@ -219,7 +219,7 @@ class Broker:
                 else:
                     binding = self.desktop.bindings.get(name)
                     if binding:
-                        from .runtime import make_prompt
+                        from .runtime import make_prompt, wakeup_senders
                         # A timeout only stops the sender waiting unless the
                         # caller explicitly opted into interrupting the chat.
                         # Wakeups never opt in; the broker used to infer the
@@ -232,6 +232,8 @@ class Broker:
                             delivery_timeout=task["payload"].get("delivery_timeout", 30),
                             execution_timeout=task["payload"].get("timeout", 180))
                         result = {**result, "mode": "desktop_session", "session_id": binding["session_id"]}
+                        if wakeup and binding.get("transport") == "codex_app_tools":
+                            result.update(business_senders=wakeup_senders(task), recipient=name)
                         run_dir = self.state_dir / "runs" / task["id"]
                         run_dir.mkdir(parents=True, exist_ok=True)
                         result["result_path"] = str(run_dir / "result.json")

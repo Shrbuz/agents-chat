@@ -8,7 +8,8 @@ import threading
 import time
 import uuid
 
-from .codex_connection import active_connection_id, runtime_problem
+from .codex_connection import active_connection_id, missing_wakeup_relay, runtime_problem
+from .runtime import wakeup_senders
 
 
 RECOVERABLE_CODEX_ERRORS = {
@@ -444,6 +445,13 @@ class DesktopHub:
                "delivery_timeout": delivery_timeout,
                "execution_timeout": execution_timeout,
                "received_at": None, "claimed_at": None}
+        if job["notify"]:
+            job["business_senders"] = wakeup_senders(task)
+            # The broker cannot start a Codex connector when only the recipient's
+            # own thread is registered. Record the routing problem even in that case.
+            if (binding.get("transport") == "codex_app_tools" and
+                    runtime_problem(self.state_dir, job["session_id"]) == "connection_context_missing"):
+                return "failed", missing_wakeup_relay()
         with self.cv:
             self.jobs[task_id] = job
             self.cv.notify_all()
@@ -518,8 +526,8 @@ class DesktopHub:
                     if not job["received"]:
                         job["received"] = True  # Generic connectors never redeliver after an uncertain disconnect.
                         job["claimed_at"] = time.monotonic()
-                        return {k: job.get(k) for k in ("task_id", "nonce", "action", "session_id", "prompt",
-                                                         "notify", "interrupt_on_timeout")}
+                        return {k: job[k] for k in ("task_id", "nonce", "action", "session_id", "prompt",
+                                                     "notify", "interrupt_on_timeout", "business_senders") if k in job}
                     if (recover_received and job.get("action") == "run" and job.get("result") is None
                             and time.monotonic() - float(job.get("claimed_at") or 0) >= 5):
                         # Only connectors that can inspect the target transcript

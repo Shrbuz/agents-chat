@@ -197,7 +197,8 @@ def active_connection_id(state):
     return load_registry(state).get("active_connection_id")
 
 
-def select_connection(state, target_session=None, *, require_files=True):
+def select_connection(state, target_session=None, *, require_files=True, allowed_origins=None,
+                      preferred_origins=()):
     """Select a context from the newest app generation, excluding self-send."""
     registry = load_registry(state)
     active = registry.get("active_connection_id")
@@ -213,9 +214,33 @@ def select_connection(state, target_session=None, *, require_files=True):
             continue
         if target_session and item["origin_thread"] == target_session:
             continue
+        if allowed_origins is not None and item["origin_thread"] not in allowed_origins:
+            continue
         candidates.append(item)
-    candidates.sort(key=lambda item: item.get("updated_at", 0), reverse=True)
+    candidates.sort(key=lambda item: (item["origin_thread"] in preferred_origins, item["updated_at"]),
+                    reverse=True)
     return candidates[0] if candidates else None
+
+
+def wakeup_connection(state, targets, agent, session, senders):
+    """Use current Hub bindings as ownership evidence, including for legacy registry entries."""
+    recipient = next((row for row in targets if row["name"] == agent and row.get("session_id") == session
+                      and row.get("desktop_transport") == "codex_app_tools"), None)
+    project = recipient and recipient.get("project")
+    if not project:
+        return None
+    codex = [row for row in targets if row.get("desktop_transport") == "codex_app_tools"]
+    foreign = {row.get("session_id") for row in codex if row.get("project") != project}
+    peers = [row for row in codex if row.get("project") == project and row.get("enabled", True)
+             and not row.get("adapter_transport_mismatch") and row.get("session_id") not in foreign]
+    return select_connection(state, session, allowed_origins={row["session_id"] for row in peers},
+                             preferred_origins={row["session_id"] for row in peers if row["name"] in senders})
+
+
+def missing_wakeup_relay():
+    return {"summary": "没有可用的同项目 Codex 转发会话，等待重试。",
+            "error": "codex_project_relay_unavailable", "retryable": True,
+            "run_delivered": False, "unnotified": True, "needs_attention": True}
 
 
 def runtime_problem(state, target_session=None):

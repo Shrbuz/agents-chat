@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from bridge.broker import Broker
 from bridge.bus import Bus
 from bridge.config import read_config
+from bridge.runtime import make_prompt
 
 FIXTURE = [sys.executable, str(ROOT / "examples" / "fixture_runtime.py")]
 PROJECT_ID = "demo"
@@ -109,6 +110,11 @@ class WakeupTests(unittest.TestCase):
         self.assertFalse(task["payload"]["notify"])
         self.assertIn("收件箱", task["payload"]["prompt"])
         self.assertIn("standard 小任务可直接处理后 result", task["payload"]["prompt"])
+        self.assertIn("业务发送方：demo.frontend", make_prompt(task, {}))
+        # Queued 0.8.7 bus wakeups stored only message IDs, not sender addresses.
+        del task["payload"]["bus_events"][0]["sender_address"]
+        restored = self.broker.agent_chat.prepare_wakeup(task)
+        self.assertIn("业务发送方：demo.frontend", make_prompt(restored, {}))
 
     def test_pending_request_wakes_even_when_role_already_has_queued_work(self):
         self.start_bridge()

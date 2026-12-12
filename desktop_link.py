@@ -11,7 +11,7 @@ import time
 from bridge.client import Client
 from bridge.codex_connection import (capture_current_connection,
                                      discover_connection as discover_live_connection,
-                                     select_connection, update_connection)
+                                     missing_wakeup_relay, select_connection, update_connection, wakeup_connection)
 from bridge.desktop_transport import (CodexDesktop, RECOVERABLE_CODEX_ERRORS,
                                       ProbeBackoff, classify_codex_error)
 
@@ -124,14 +124,36 @@ def execute(client, connection, job, agent="codex"):
     desktop = None
     phase = "preflight"
     sent = False
+    trace = {}
     try:
-        desktop = CodexDesktop(connection)
         target = job["session_id"]
+        if job.get("notify"):
+            senders = job.get("business_senders") or []
+            trace = {"business_senders": senders, "recipient": agent, "session_id": target}
+            # The probe can be up to 40s old and only tests the app instance. Resolve
+            # the actual forwarding chat after the long poll, for this delivery.
+            # Binding lookup is part of notification preflight. A temporary Hub
+            # read failure must keep the same wakeup eligible for retry.
+            try:
+                targets = client.call("targets")
+            except RuntimeError as exc:
+                client.call("desktop_finish", task_id=job["task_id"], nonce=job["nonce"], state="failed",
+                            result={**trace, "summary": str(exc)[:500], "error": "codex_relay_lookup_failed",
+                                    "retryable": True, "run_delivered": False, "unnotified": True,
+                                    "needs_attention": True})
+                return
+            connection = wakeup_connection(client.state_dir, targets, agent, target, senders)
+            if connection is None:
+                client.call("desktop_finish", task_id=job["task_id"], nonce=job["nonce"], state="failed",
+                            result={**trace, **missing_wakeup_relay()})
+                return
+        desktop = CodexDesktop(connection)
         # The external app-tools pipe supports read_thread; wait_threads requires executor integration.
         snapshot = desktop.call("read_thread", {"threadId":target,"hostId":"local","turnLimit":10,"maxOutputCharsPerItem":4000})
         if job.get("notify") and _contains_delivery(snapshot, job["task_id"]):
             client.call("desktop_finish", task_id=job["task_id"], nonce=job["nonce"], state="succeeded",
-                        result={"summary": "通知此前已投递；重连后按幂等标记确认，未重复发送。",
+                        result={**trace, "verified_by_thread": connection["origin_thread"],
+                                "summary": "通知此前已投递；重连后按幂等标记确认，未重复发送。",
                                 "session_id": target, "notification": True,
                                 "run_delivered": True, "deduplicated": True})
             _report(client, agent, "ready", connection, delivered=True)
@@ -140,16 +162,22 @@ def execute(client, connection, job, agent="codex"):
         baseline_turn = turns[0]["id"] if turns else None
         if turns and turns[0].get("status") not in ("completed","failed","interrupted"):
             raise RuntimeError("desktop_chat_busy: task was not sent")
+        if job.get("notify"):
+            trace["relay_origin_thread"] = connection["origin_thread"]
         phase = "send"
         delivery = desktop.call("send_message_to_thread", {"threadId": target, "hostId": "local", "prompt": job["prompt"]})
         sent = True
         phase = "sent"
         receipt_path = client.state_dir / "runs" / job["task_id"] / "desktop-delivery.json"
         receipt_path.parent.mkdir(parents=True,exist_ok=True)
-        receipt_path.write_text(json.dumps(delivery,ensure_ascii=False,indent=2),encoding="utf-8")
+        receipt = delivery
+        if trace:
+            receipt = dict(delivery) if isinstance(delivery, dict) else {"response": delivery}
+            receipt["agents_chat"] = trace
+        receipt_path.write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding="utf-8")
         if job.get("notify"):
             client.call("desktop_finish", task_id=job["task_id"], nonce=job["nonce"], state="succeeded",
-                        result={"summary": "通知已实际投递到 Codex 目标会话。",
+                        result={**trace, "summary": "通知已实际投递到 Codex 目标会话。",
                                 "session_id": target, "notification": True,
                                 "run_delivered": True})
             _report(client, agent, "ready", connection, delivered=True)
@@ -186,7 +214,7 @@ def execute(client, connection, job, agent="codex"):
                 failure_kind=None if kind == "desktop_chat_busy" else kind)
         try:
             client.call("desktop_finish", task_id=job["task_id"], nonce=job["nonce"], state="failed",
-                result={"summary": str(exc)[:800], "error": kind,
+                result={**trace, "summary": str(exc)[:800], "error": kind,
                         "retryable": retryable, "needs_attention": bool(job.get("notify")),
                         "unnotified": bool(job.get("notify")),
                         "run_delivered": sent, "delivery_uncertain": uncertain})

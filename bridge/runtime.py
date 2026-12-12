@@ -60,6 +60,14 @@ class ProcessTree:
         self.process.wait(timeout=10)
 
 
+def wakeup_senders(task):
+    payload = task["payload"]
+    if payload.get("bus_events"):
+        return sorted({event["sender_address"] for event in payload["bus_events"] if event.get("sender_address")})
+    sender = payload.get("sender_address") or task.get("sender")
+    return [sender] if sender and sender != "agent-chat" else []
+
+
 def make_prompt(task, endpoint):
     p = task["payload"]
     # A bus wakeup is a pointer, not a task: the event is already in the role's
@@ -67,7 +75,8 @@ def make_prompt(task, endpoint):
     if p.get("kind") == "agent_chat_wakeup":
         # The stable marker lets a reconnected connector prove that an
         # uncertain send already reached the chat before it retries.
-        return f"Agents Chat wakeup {task['id']}.\n" + p.get("prompt", "")
+        senders = "、".join(wakeup_senders(task)) or "未知（请查收件箱）"
+        return f"Agents Chat wakeup {task['id']}.\n业务发送方：{senders}\n" + p.get("prompt", "")
     # No inbox, old conversation, progress events, or receipts enter this prompt.
     context = "\n".join(p.get("context", []))
     project = endpoint.get("project")
