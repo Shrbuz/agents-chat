@@ -201,8 +201,13 @@ namespace AgentsChatLauncher
             {
                 try
                 {
-                    source.CopyTo(destination);
-                    destination.Flush();
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        destination.Write(buffer, 0, count);
+                        destination.Flush();
+                    }
                 }
                 catch (IOException) { }
                 catch (ObjectDisposedException) { }

@@ -29,6 +29,13 @@ def safe_project_id(value):
 
 def discover_command(adapter):
     """Find an officially installed CLI without changing global settings."""
+    from .session_clients import COMMANDS, discover
+    if adapter in ("lingma", "codearts_desktop"):
+        return []
+    if adapter in COMMANDS or adapter == "codebuddy":
+        found = discover(adapter)
+        if found:
+            return found
     if adapter == "fixture":
         return [sys.executable, str(ROOT / "examples" / "fixture_runtime.py")]
     if adapter == "codex":
@@ -86,7 +93,12 @@ def discover_command(adapter):
                 return [str(wrapper)]
     if adapter in ("workbuddy", "codebuddy"):
         from .workbuddy import discover_workbuddy_command
-        return discover_workbuddy_command()
+        try:
+            return discover_workbuddy_command()
+        except config_module.ConfigError:
+            if adapter == "codebuddy" and os.environ.get("AGENTS_CHAT_CODEBUDDY_URL"):
+                return []
+            raise
     raise config_module.ConfigError("runtime_not_found: install the official " + adapter + " CLI or pass --command")
 
 
@@ -95,6 +107,8 @@ def endpoint_for(adapter, cwd, description="", peers=None, command=None, sandbox
     endpoint = {"adapter": adapter, "command": command, "cwd": str(Path(cwd).resolve()),
                 "mode": "independent_cli_task", "enabled": True, "description": description,
                 "peers": list(peers or [])}
+    if adapter in ("trae", "gemini", "comate", "lingma", "codearts", "zcode") or (adapter == "codebuddy" and not command):
+        endpoint.update(mode="session_only", args=[])
     if adapter == "codex":
         endpoint.update(sandbox=sandbox or "workspace-write", lean=False, args=["--ephemeral"])
     elif adapter == "qoder":
@@ -112,7 +126,7 @@ def endpoint_for(adapter, cwd, description="", peers=None, command=None, sandbox
         # The native transport drives an exact session on an already-running
         # official `kimi web` server. The CLI remains useful for version probes.
         endpoint.update(args=[])
-    elif adapter == "workbuddy":
+    elif adapter in ("workbuddy", "codearts_desktop"):
         # A custom WorkBuddy MCP cannot inject a new user message into an
         # existing chat. Keep tasks durable for the chat to pull instead of
         # pretending its bundled, daemon-only sidecar is a standalone CLI.
@@ -125,8 +139,9 @@ def endpoint_for(adapter, cwd, description="", peers=None, command=None, sandbox
 def cli_command():
     """Return an argv prefix that works from any project folder."""
     installed = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/AgentsChat"
-    for exe in (installed / "AgentsChat.Cli.exe", ROOT / "AgentsChat.Cli.exe"):
-        if exe.is_file():
+    for exe in (ROOT / "AgentsChat.Cli.exe", installed / "AgentsChat.Cli.exe"):
+        if exe.is_file() and ((exe.parent / "python-runtime.txt").is_file()
+                              or (exe.parent / "runtime/python/python.exe").is_file()):
             return [str(exe)]
     return [sys.executable, str(ROOT / "bridge.py")]
 
@@ -143,6 +158,22 @@ def _prompt(project, root, address, role, peers, cli, mcp_path, agent_chat=None,
         chat_text = (f"- agent-chat 文件总线：`{agent_chat['bus']}`（本角色 `{bus_role}`）。"
                      "总线事件是唯一真源；本中枢原生实现同一套 request/claim 租约/result/verify 协议"
                      "（`agents-chat bus ...`），也在新事件出现时唤醒对应会话。\n")
+    rid = role["role"]
+    if role.get("adapter") == "codearts_desktop":
+        startup = (f"1. Add the connector from `{mcp_path}` in CodeArts Desktop.\n"
+                   f"2. Enable this role's connector in the chat assigned to `{address}`.\n"
+                   "3. During a turn, call `bridge_pull` once and report the outcome with "
+                   "`bridge_complete` using the same task ID.")
+    elif role.get("mode") == "session_only":
+        transport = config_module.default_transport(role["adapter"])
+        startup = ("1. Identify the existing provider session in this workspace.\n"
+                   f"2. Run `{cli} --project {project} join --role {rid} --transport {transport} "
+                   "--session <existing-session-id>`.\n"
+                   f"3. Read the role inbox with `{cli} --project {project} inbox --role {rid}`.")
+    else:
+        startup = (f"1. Generate one session ID, for example `{rid}-<UUID>`.\n"
+                   f"2. Run `{cli} --project {project} register --role {rid} --session <ID> --transport chat`.\n"
+                   f"3. Run `{cli} --project {project} inbox --role {rid}` and handle anything pending.")
     return f"""# Agents Chat role: {address}
 
 You are `{address}` in project **{project}** ({root}).
@@ -155,9 +186,7 @@ You are `{address}` in project **{project}** ({root}).
 
 ## At the start of a session
 
-1. Generate one session ID, for example `{role['role']}-<UUID>`.
-2. Run `{cli} --project {project} register --role {role['role']} --session <ID> --transport chat`.
-3. Run `{cli} --project {project} inbox --role {role['role']}` and handle anything pending.
+{startup}
 4. Read the project's `AGENTS.md` and `agent_chat/PROTOCOL.md` if the project also uses the agent-chat skill.
 
 ## Collaboration rules
@@ -211,17 +240,22 @@ def _write_agents_entry(root, project, cli, mode=DEFAULT_MODE):
     path.write_text(new_text, encoding="utf-8")
 
 
-def _write_mcp(state, config_path, project, role, address, cli):
+def _write_mcp(state, config_path, project, role, address, cli, adapter=None):
     state = Path(state).resolve()
     state.mkdir(parents=True, exist_ok=True)
     filename = state / f"mcp-{project}-{role}.local.json"
-    if cli[0].lower().endswith(".exe"):
-        command, args = cli[0], []
-    else:
-        command, args = cli[0], cli[1:]
+    command, args = cli[0], cli[1:]
     args = args + ["--state", str(state), "--config", str(Path(config_path).resolve()),
                    "mcp", "--agent", address]
     data = {"mcpServers": {"agents_chat": {"command": command, "args": args}}}
+    if adapter == "codearts_desktop":
+        import hashlib
+        key = f"agents-chat-{project}-{role}"
+        if len(key) > 64:
+            key = key[:51] + "-" + hashlib.sha256(key.encode()).hexdigest()[:12]
+        data = {key: {
+            "type": "local", "command": [command, *args, "--transport", "codearts_mcp"],
+            "environment": {}, "enabled": True, "timeout": 60000}}
     filename.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return filename
 
@@ -360,7 +394,7 @@ def setup(config_path, project_root, project=None, name=None, description="",
         entry["roles"][rid] = {"address": address, "adapter": endpoint["adapter"],
                                "description": endpoint.get("description", ""),
                                "peers": endpoint.get("peers", [])}
-        mcp = _write_mcp(state, config_path, project, rid, address, cli)
+        mcp = _write_mcp(state, config_path, project, rid, address, cli, endpoint["adapter"])
         (prompts / f"{rid}.md").write_text(
             _prompt(project, str(root), address, endpoint, endpoint.get("peers", []), cli_text, mcp,
                     project_entry.get("agent_chat"), selected_mode),
@@ -454,7 +488,7 @@ def update_entry(config_path, project):
     roles = {}
     for rid, address in project_entry["roles"].items():
         endpoint = normalized["endpoints"][address]
-        mcp = _write_mcp(state, config_path, project, rid, address, cli)
+        mcp = _write_mcp(state, config_path, project, rid, address, cli, endpoint["adapter"])
         (prompts / f"{rid}.md").write_text(
             _prompt(project, str(root), address, endpoint, endpoint.get("peers", []), cli_text, mcp,
                     project_entry.get("agent_chat"), mode),

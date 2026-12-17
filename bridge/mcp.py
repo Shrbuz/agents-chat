@@ -23,7 +23,7 @@ def tools_for(agent, default_transport="mcp"):
         ("cancel", "Request cancellation of one task. Existing file changes are not rolled back.", {"task_id": {"type": "string"}}, ["task_id"]),
         ("register", "Register or refresh this chat as a role session. Call once at session start, then check bridge_inbox.", {
             "session": {"type": "string", "description": "Stable ID for this chat, e.g. backend-<UUID>."},
-            "transport": {"type": "string", "enum": ["chat", "cli", "desktop", "native", "mcp", "workbuddy_mcp", "opencode_native"]},
+            "transport": {"type": "string", "enum": ["chat", "cli", "desktop", "native", "mcp", "workbuddy_mcp", "codearts_mcp", "opencode_native"]},
             "description": {"type": "string", "maxLength": 300}},
          [] if default_transport == "opencode_native" else ["session"]),
         ("pull", "Claim one queued task for this MCP pull-mode role. Call once at session start or when the user asks you to check work; do not poll. Complete the returned task in this turn with bridge_complete.", {}, []),
@@ -61,7 +61,7 @@ def serve_mcp(client, agent, project=None, default_transport="mcp"):
                     version = "2025-06-18"
                 pull_instructions = (" and bridge_pull once. If pull returns a task, perform it and "
                                      "call bridge_complete in the same turn"
-                                     if default_transport == "workbuddy_mcp" else "")
+                                     if default_transport in ("workbuddy_mcp", "codearts_mcp") else "")
                 register_instructions = (
                     "bridge_register once without inventing a session ID; OpenCode supplies the real current session in MCP metadata"
                     if default_transport == "opencode_native" else

@@ -24,6 +24,7 @@ import os
 import re
 from pathlib import Path
 
+from .session_clients import TRANSPORTS as PROVIDER_TRANSPORTS
 from .collaboration import collaboration_mode
 
 ENDPOINT_NAME = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
@@ -31,7 +32,7 @@ PROJECT_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
 ROLE_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 ADAPTERS = ("codex", "qoder", "qwen", "kimi", "opencode", "antigravity",
-            "workbuddy", "codebuddy", "dsh", "fixture")
+            "workbuddy", "codebuddy", "dsh", "fixture", "trae", "gemini", "comate", "lingma", "codearts", "zcode", "codearts_desktop")
 
 # A desktop transport names the client that owns the chat.  Keeping this map in
 # one place is what lets takeover refuse a half migration instead of writing an
@@ -63,6 +64,12 @@ DEFAULT_TRANSPORTS = {"codex": "codex_app_tools", "qoder": "qoder_native",
                       "qwen": "qwen_native", "kimi": "kimi_native",
                       "opencode": "opencode_native", "antigravity": "antigravity_native", "dsh": "dsh_plugin",
                       "fixture": "codex_app_tools"}
+
+
+for _transport, _adapter in PROVIDER_TRANSPORTS.items():
+    ADAPTER_TRANSPORTS.setdefault(_adapter, set()).add(_transport)
+    TRANSPORT_ADAPTERS[_transport] = _adapter
+    DEFAULT_TRANSPORTS[_adapter] = _transport
 
 
 def adapter_for_transport(transport):
@@ -158,14 +165,19 @@ def _normalize_endpoint(name, data, project, role, base, root, address):
     if adapter not in ADAPTERS:
         raise ConfigError("unknown_adapter: " + name)
     mode = endpoint.get("mode", "independent_cli_task")
-    if mode not in ("independent_cli_task", "mcp_pull"):
+    if mode not in ("independent_cli_task", "mcp_pull", "session_only"):
         raise ConfigError("unsupported_endpoint_mode")
-    if mode == "mcp_pull" and adapter != "workbuddy":
-        raise ConfigError("mcp_pull_requires_workbuddy_adapter")
+    if mode == "session_only" and adapter not in PROVIDER_TRANSPORTS.values():
+        raise ConfigError("adapter_has_no_session_transport")
+    if mode == "mcp_pull" and adapter not in ("workbuddy", "zcode", "codearts_desktop"):
+        raise ConfigError("adapter_does_not_support_mcp_pull")
     command = endpoint.get("command")
-    if not isinstance(command, list) or not command or not all(isinstance(s, str) and s for s in command):
+    http_only = mode == "session_only" and adapter in ("lingma", "codebuddy")
+    no_cli = http_only or (mode == "mcp_pull" and adapter == "codearts_desktop")
+    if (not isinstance(command, list) or (not command and not no_cli)
+            or not all(isinstance(s, str) and s for s in command)):
         raise ConfigError("command_must_be_argv_array: " + name)
-    if Path(command[0]).suffix.lower() in (".cmd", ".bat", ".ps1"):
+    if command and Path(command[0]).suffix.lower() in (".cmd", ".bat", ".ps1"):
         raise ConfigError("use_native_executable_or_node_plus_script_instead_of_shell_wrapper")
     cwd = _resolve_root(endpoint.get("cwd", root), root)
     endpoint["cwd"] = str(cwd)

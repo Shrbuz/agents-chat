@@ -271,9 +271,11 @@ def _migrated_endpoint(endpoint, target_adapter, command=None, args=None):
     # Only adapter-neutral settings survive.  This is what prevents a half
     # migration that keeps one adapter's private fields under another adapter.
     for key in ("enabled", "desktop_input_enabled", "max_output_bytes",
-                "skill_catalog_tokens", "tool_output_tokens", "name", "mode"):
+                "skill_catalog_tokens", "tool_output_tokens", "name"):
         if key in endpoint:
             migrated[key] = endpoint[key]
+    if endpoint.get("adapter") == target_adapter and "mode" in endpoint:
+        migrated["mode"] = endpoint["mode"]
     if args:
         migrated["args"] = list(args)
     return migrated
@@ -662,6 +664,10 @@ def doctor(config):
                  "mode": endpoint.get("mode", "independent_cli_task"), "desktop_wakeup": False}
         if endpoint["adapter"] == "fixture":
             entry.update(available=True, version="test fixture; no AI model")
+        elif endpoint["adapter"] == "codearts_desktop":
+            entry.update(available=None, probe="mcp_pull", detail="Register from the desktop MCP connector.")
+        elif not endpoint["command"] and endpoint["adapter"] in ("lingma", "codebuddy"):
+            entry.update(available=None, probe="http_session", detail="Use join with a test session to verify access.")
         else:
             try:
                 probe = subprocess.run(endpoint["command"] + ["--version"], capture_output=True, text=True,
@@ -883,7 +889,7 @@ def parser():
     s = sub.add_parser("mcp")
     _project_option(s)
     s.add_argument("--agent", "--role", dest="agent", required=True)
-    s.add_argument("--transport", choices=("mcp", "workbuddy_mcp", "opencode_native"), default="mcp",
+    s.add_argument("--transport", choices=("mcp", "workbuddy_mcp", "codearts_mcp", "opencode_native"), default="mcp",
                    help="Session transport injected when bridge_register is called")
     s = sub.add_parser("native-result")
     s.add_argument("task_id")
